@@ -1,0 +1,566 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>CORAF Chofer</title>
+  <style>
+    body{font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial;margin:0;background:#0b1220;color:#eaf0ff}
+    .wrap{max-width:780px;margin:0 auto;padding:16px}
+    .card{background:#121a2c;border:1px solid #22304f;border-radius:14px;padding:14px;margin:12px 0}
+    input,button{width:100%;padding:12px;border-radius:12px;border:1px solid #2a3a60;background:#0f172a;color:#eaf0ff;font-size:16px}
+    button{cursor:pointer;border:none;background:#00b894;color:#07121a;font-weight:900}
+    button.secondary{background:#1f2a44;color:#eaf0ff;border:1px solid #2a3a60}
+    button.danger{background:#ff7675;color:#0b1220}
+    button.warn{background:#e17055;color:#0b1220}
+    button:disabled{opacity:.55;cursor:not-allowed}
+    .row{display:flex;gap:10px}
+    .row > *{flex:1}
+    .muted{opacity:.85;font-size:13px}
+    .big{font-size:22px;font-weight:900}
+    .pill{display:inline-block;padding:6px 10px;border-radius:999px;background:#1f2a44;border:1px solid #2a3a60;font-size:12px}
+    code{opacity:.9; word-break:break-all}
+    .statusBig{font-size:16px;font-weight:900;margin-top:10px}
+    .topbar{display:flex;align-items:center;justify-content:space-between;gap:10px}
+    .offerBox{border:1px solid #2a3a60;border-radius:12px;padding:12px;margin-top:10px;background:#0f172a}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+
+    <div class="card topbar">
+      <div>
+        <div class="big">CORAF • Chofer</div>
+        <div class="muted">MVP: online/available + ofertas realtime + aceptar → en camino</div>
+      </div>
+      <button id="btnLogoutTop" class="secondary" style="width:auto;display:none;padding:10px 14px">Salir</button>
+    </div>
+
+    <!-- LOGIN (se oculta al entrar) -->
+    <div id="authCard" class="card">
+      <div class="big">Ingresar</div>
+      <p class="muted">Usá el usuario chofer que creaste en Authentication.</p>
+      <input id="email" placeholder="Email" />
+      <div style="height:10px"></div>
+      <input id="pass" type="password" placeholder="Contraseña" />
+      <div style="height:10px"></div>
+      <button id="btnLogin">Entrar</button>
+      <p id="authMsg" class="muted"></p>
+    </div>
+
+    <!-- PORTAL CHOFER -->
+    <div id="portal" style="display:none">
+
+      <div class="card">
+        <div class="big">Estado del chofer</div>
+        <div class="muted">Tu driver_id: <code id="driverId">—</code></div>
+
+        <div style="height:10px"></div>
+
+        <div class="row">
+          <div>
+            <div class="muted">Lat</div>
+            <input id="lat" value="-39.0146" />
+          </div>
+          <div>
+            <div class="muted">Lng</div>
+            <input id="lng" value="-67.5836" />
+          </div>
+        </div>
+
+        <div style="height:12px"></div>
+
+        <div class="row">
+          <button id="btnAvailable">PONERME DISPONIBLE</button>
+          <button id="btnOffline" class="danger">NO DISPONIBLE</button>
+        </div>
+
+        <div style="height:10px"></div>
+        <div class="muted">Estado: <span class="pill" id="driverStatus">—</span></div>
+        <div class="muted">Último seen: <span class="pill" id="lastSeen">—</span></div>
+        <div class="muted">Realtime: <span class="pill" id="rtStatus">—</span></div>
+
+        <p id="drvMsg" class="muted"></p>
+      </div>
+
+      <div class="card">
+        <div class="big">Ofertas</div>
+        <div class="muted">Si te llega una oferta, aparece acá en tiempo real.</div>
+        <div id="offersArea" class="muted" style="margin-top:10px">Sin ofertas activas.</div>
+      </div>
+
+      <div class="card">
+        <div class="big">Viaje asignado</div>
+        <div class="muted">Ride: <code id="rideId">—</code></div>
+        <div class="muted">Estado ride: <span class="pill" id="rideStatus">—</span></div>
+        <div class="statusBig" id="rideStatusText">—</div>
+
+        <div style="height:10px"></div>
+
+        <div id="rideDetails" class="muted" style="display:none">
+          <div style="margin-top:6px"><b>📍 Origen</b>: <span id="paddr">—</span> (<span id="platlng">—</span>)</div>
+          <div style="margin-top:6px"><b>🏁 Destino</b>: <span id="daddr">—</span> (<span id="dlatlng">—</span>)</div>
+
+          <div style="height:12px"></div>
+          <div class="row">
+            <button id="btnArrived" class="secondary">LLEGUÉ</button>
+            <button id="btnStart" class="secondary">INICIAR</button>
+            <button id="btnFinish" class="warn">FINALIZAR</button>
+          </div>
+        </div>
+
+      </div>
+
+    </div>
+  </div>
+
+  <script type="module">
+    import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+
+    // ======= CONFIG =======
+    const SUPABASE_URL = "https://zmmaqvtorprelnyqczdt.supabase.co";
+    const SUPABASE_ANON_KEY = "sb_publishable_EUryAQu57X2UTjBMR1SulA_g7j5NFhj";
+
+    // Edge function para aceptar oferta (tu función actual)
+    const ACCEPT_URL = "https://zmmaqvtorprelnyqczdt.supabase.co/functions/v1/smooth-task";
+
+    const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+    const $ = (id) => document.getElementById(id);
+
+    let me = null;
+    let driverId = null;
+
+    let offersChannel = null;
+    let ridesChannel = null;
+
+    let currentRideId = null;
+
+    function show(id, yes){ $(id).style.display = yes ? "" : "none"; }
+    function setAuthMsg(t){ $("authMsg").textContent = t || ""; }
+    function setDrvMsg(t){ $("drvMsg").textContent = t || ""; }
+    function setRtStatus(t){ $("rtStatus").textContent = t || "—"; }
+
+    const FINAL_STATES = ["completed","cancelled_by_user","cancelled_by_driver","timeout_no_driver"];
+
+    function rideStatusLabel(status) {
+      switch (status) {
+        case "accepted": return "Aceptado ✅";
+        case "driver_enroute": return "En camino 🚗";
+        case "arrived": return "Llegó al punto 📍";
+        case "in_progress": return "En viaje 🛣️";
+        case "completed": return "Finalizado ✅";
+        case "cancelled_by_user": return "Cancelado por cliente ❌";
+        case "cancelled_by_driver": return "Cancelado por chofer ❌";
+        case "timeout_no_driver": return "Sin chofer ⏳";
+        default: return status ?? "—";
+      }
+    }
+
+    function renderRide(r) {
+      if (!r) {
+        $("rideId").textContent = "—";
+        $("rideStatus").textContent = "—";
+        $("rideStatusText").textContent = "—";
+        show("rideDetails", false);
+        return;
+      }
+
+      $("rideId").textContent = r.id;
+      $("rideStatus").textContent = r.status ?? "—";
+      $("rideStatusText").textContent = rideStatusLabel(r.status);
+
+      show("rideDetails", true);
+      $("paddr").textContent = r.pickup_address ?? "—";
+      $("daddr").textContent = r.drop_address ?? "—";
+      $("platlng").textContent = `${r.pickup_lat ?? "—"}, ${r.pickup_lng ?? "—"}`;
+      $("dlatlng").textContent = `${r.drop_lat ?? "—"}, ${r.drop_lng ?? "—"}`;
+
+      const st = r.status;
+      $("btnArrived").disabled = !(st === "driver_enroute" || st === "accepted");
+      $("btnStart").disabled   = !(st === "arrived");
+      $("btnFinish").disabled  = !(st === "in_progress");
+
+      if (FINAL_STATES.includes(st)) {
+        $("btnArrived").disabled = true;
+        $("btnStart").disabled = true;
+        $("btnFinish").disabled = true;
+      }
+    }
+
+    async function refreshMe() {
+      const { data: { user } } = await supabase.auth.getUser();
+      me = user ?? null;
+
+      show("authCard", !me);
+      show("portal", !!me);
+      show("btnLogoutTop", !!me);
+
+      if (!me) {
+        driverId = null;
+        $("driverId").textContent = "—";
+        $("driverStatus").textContent = "—";
+        $("lastSeen").textContent = "—";
+        setRtStatus("—");
+        setDrvMsg("");
+        currentRideId = null;
+        renderRide(null);
+        await closeAllChannels();
+        return;
+      }
+
+      driverId = me.id; // IMPORTANTE: en tu esquema drivers.id = auth.uid()
+      $("driverId").textContent = driverId;
+
+      await ensureDriverRow();
+      await loadDriver();
+      await loadAssignedRide();
+      await subscribeOffers();
+      await subscribeMyRide();
+    }
+
+    async function closeAllChannels() {
+      const chans = supabase.getChannels();
+      for (const ch of chans) {
+        try { await supabase.removeChannel(ch); } catch {}
+      }
+      offersChannel = null;
+      ridesChannel = null;
+    }
+
+    async function ensureDriverRow() {
+      const lat = parseFloat($("lat").value);
+      const lng = parseFloat($("lng").value);
+
+      const { error } = await supabase
+        .from("drivers")
+        .upsert({
+          id: driverId,
+          active: true,
+          status: "offline",
+          lat: Number.isFinite(lat) ? lat : null,
+          lng: Number.isFinite(lng) ? lng : null,
+          last_seen_at: new Date().toISOString()
+        });
+
+      if (error) console.log("ensureDriverRow error", error);
+    }
+
+    async function loadDriver() {
+      const { data, error } = await supabase
+        .from("drivers")
+        .select("id, status, last_seen_at, lat, lng, active")
+        .eq("id", driverId)
+        .single();
+
+      if (error) {
+        setDrvMsg("Error driver: " + error.message);
+        return;
+      }
+
+      $("driverStatus").textContent = data.status ?? "—";
+      $("lastSeen").textContent = data.last_seen_at ?? "—";
+      if (data.lat != null) $("lat").value = data.lat;
+      if (data.lng != null) $("lng").value = data.lng;
+    }
+
+    async function setDriverStatus(newStatus) {
+      const lat = parseFloat($("lat").value);
+      const lng = parseFloat($("lng").value);
+
+      const { data, error } = await supabase
+        .from("drivers")
+        .update({
+          status: newStatus,
+          lat: Number.isFinite(lat) ? lat : null,
+          lng: Number.isFinite(lng) ? lng : null,
+          last_seen_at: new Date().toISOString(),
+          active: true
+        })
+        .eq("id", driverId)
+        .select("status,last_seen_at")
+        .single();
+
+      if (error) throw error;
+
+      $("driverStatus").textContent = data.status ?? "—";
+      $("lastSeen").textContent = data.last_seen_at ?? "—";
+    }
+
+    async function loadAssignedRide() {
+      const { data, error } = await supabase
+        .from("rides")
+        .select("id,status,driver_id,pickup_lat,pickup_lng,drop_lat,drop_lng,pickup_address,drop_address")
+        .eq("driver_id", driverId)
+        .not("status", "in", "(completed,cancelled_by_user,cancelled_by_driver,timeout_no_driver)")
+        .order("created_at", { ascending: false })
+        .limit(1);
+
+      if (error) return;
+
+      const r = (data && data.length) ? data[0] : null;
+      currentRideId = r?.id ?? null;
+      renderRide(r);
+    }
+
+    async function getSession() {
+      const { data: { session }, error } = await supabase.auth.getSession();
+      if (error || !session) throw new Error("Sin sesión (logueate de nuevo).");
+      return session;
+    }
+
+    // ✅ CORREGIDO: tu smooth-task pide offer_id y driver_id
+    async function acceptOffer(offer_id) {
+      if (!driverId) throw new Error("driver_id no está listo (recargá la página y volvé a entrar).");
+      const session = await getSession();
+
+      const res = await fetch(ACCEPT_URL, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "apikey": SUPABASE_ANON_KEY,
+          "Authorization": `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({ offer_id, driver_id: driverId }),
+      });
+
+      const out = await res.json().catch(() => ({}));
+
+      if (!res.ok) {
+        const msg = out?.error ? String(out.error) : (out?.message ? String(out.message) : `HTTP ${res.status}`);
+        throw new Error(msg);
+      }
+
+      return out;
+    }
+
+    async function setRideStatus(rideId, newStatus) {
+      const { data, error } = await supabase
+        .from("rides")
+        .update({ status: newStatus })
+        .eq("id", rideId)
+        .select("id,status,driver_id,pickup_lat,pickup_lng,drop_lat,drop_lng,pickup_address,drop_address")
+        .single();
+
+      if (error) throw error;
+      return data;
+    }
+
+    function renderOffers(list) {
+      const area = $("offersArea");
+      if (!list || list.length === 0) {
+        area.textContent = "Sin ofertas activas.";
+        return;
+      }
+
+      area.innerHTML = "";
+      for (const o of list) {
+        const box = document.createElement("div");
+        box.className = "offerBox";
+
+        box.innerHTML = `
+          <div class="muted">Offer ID: <code>${o.id}</code></div>
+          <div class="muted">Ride ID: <code>${o.ride_id ?? "—"}</code></div>
+          <div class="muted">Estado: <span class="pill">${o.status ?? "—"}</span></div>
+          <div class="muted">Vence: <span class="pill">${o.expires_at ?? "—"}</span></div>
+          <div style="height:10px"></div>
+          <button data-accept="${o.id}">ACEPTAR</button>
+        `;
+        area.appendChild(box);
+      }
+
+      area.querySelectorAll("button[data-accept]").forEach(btn => {
+        btn.onclick = async () => {
+          const offer_id = btn.getAttribute("data-accept");
+          try {
+            setDrvMsg("Aceptando oferta...");
+            const out = await acceptOffer(offer_id);
+
+            // obtenemos ride_id desde response, o desde tabla
+            let ride_id = out.ride_id;
+            if (!ride_id) {
+              const { data: off, error } = await supabase
+                .from("ride_offers")
+                .select("ride_id")
+                .eq("id", offer_id)
+                .single();
+              if (error) throw error;
+              ride_id = off?.ride_id ?? null;
+            }
+            if (!ride_id) throw new Error("No pude obtener ride_id de la oferta.");
+
+            // ✅ DIRECTO A EN CAMINO
+            const r = await setRideStatus(ride_id, "driver_enroute");
+            currentRideId = r.id;
+            renderRide(r);
+
+            // coherencia chofer
+            try { await setDriverStatus("ontrip"); } catch {}
+
+            setDrvMsg("OK: Aceptado y marcado EN CAMINO.");
+          } catch (e) {
+            setDrvMsg("Error: " + (e?.message ?? e));
+          }
+        };
+      });
+    }
+
+    async function loadActiveOffers() {
+      const nowIso = new Date().toISOString();
+
+      const { data, error } = await supabase
+        .from("ride_offers")
+        .select("id,ride_id,driver_id,status,expires_at")
+        .eq("driver_id", driverId)
+        .eq("status", "sent")
+        .gt("expires_at", nowIso)
+        .order("expires_at", { ascending: true })
+        .limit(10);
+
+      if (error) {
+        $("offersArea").textContent = "Error cargando ofertas: " + error.message;
+        return;
+      }
+
+      renderOffers(data);
+    }
+
+    async function subscribeOffers() {
+      if (offersChannel) {
+        try { await supabase.removeChannel(offersChannel); } catch {}
+        offersChannel = null;
+      }
+
+      await loadActiveOffers();
+
+      offersChannel = supabase
+        .channel("driver-offers-" + driverId)
+        .on("postgres_changes", {
+          event: "*",
+          schema: "public",
+          table: "ride_offers",
+          filter: `driver_id=eq.${driverId}`
+        }, async () => {
+          await loadActiveOffers();
+        })
+        .subscribe((status) => setRtStatus(status));
+    }
+
+    async function subscribeMyRide() {
+      if (ridesChannel) {
+        try { await supabase.removeChannel(ridesChannel); } catch {}
+        ridesChannel = null;
+      }
+
+      ridesChannel = supabase
+        .channel("driver-rides-" + driverId)
+        .on("postgres_changes", {
+          event: "UPDATE",
+          schema: "public",
+          table: "rides",
+          filter: `driver_id=eq.${driverId}`
+        }, async (payload) => {
+          const r = payload.new;
+          if (!currentRideId || currentRideId === r.id) {
+            currentRideId = r.id;
+            renderRide(r);
+          }
+        })
+        .subscribe();
+    }
+
+    // Botones del viaje
+    $("btnArrived").onclick = async () => {
+      try {
+        if (!currentRideId) return;
+        setDrvMsg("Marcando: LLEGUÉ...");
+        const r = await setRideStatus(currentRideId, "arrived");
+        renderRide(r);
+        setDrvMsg("OK: Llegaste al punto.");
+      } catch (e) {
+        setDrvMsg("Error: " + (e?.message ?? e));
+      }
+    };
+
+    $("btnStart").onclick = async () => {
+      try {
+        if (!currentRideId) return;
+        setDrvMsg("Marcando: EN VIAJE...");
+        const r = await setRideStatus(currentRideId, "in_progress");
+        renderRide(r);
+        setDrvMsg("OK: Viaje iniciado.");
+      } catch (e) {
+        setDrvMsg("Error: " + (e?.message ?? e));
+      }
+    };
+
+    $("btnFinish").onclick = async () => {
+      try {
+        if (!currentRideId) return;
+        setDrvMsg("Marcando: FINALIZADO...");
+        const r = await setRideStatus(currentRideId, "completed");
+        renderRide(r);
+
+        try { await setDriverStatus("available"); } catch {}
+
+        setDrvMsg("OK: Viaje finalizado.");
+      } catch (e) {
+        setDrvMsg("Error: " + (e?.message ?? e));
+      }
+    };
+
+    // Estado chofer
+    $("btnAvailable").onclick = async () => {
+      try {
+        setDrvMsg("Actualizando estado...");
+        await setDriverStatus("available");
+        setDrvMsg("OK: Estás disponible.");
+      } catch (e) {
+        setDrvMsg("Error: " + (e?.message ?? e));
+      }
+    };
+
+    $("btnOffline").onclick = async () => {
+      try {
+        setDrvMsg("Actualizando estado...");
+        await setDriverStatus("offline");
+        setDrvMsg("OK: No disponible.");
+      } catch (e) {
+        setDrvMsg("Error: " + (e?.message ?? e));
+      }
+    };
+
+    // Auth
+    $("btnLogin").onclick = async () => {
+      setAuthMsg("Ingresando...");
+      const email = $("email").value.trim();
+      const password = $("pass").value;
+
+      const { error } = await supabase.auth.signInWithPassword({ email, password });
+      if (error) return setAuthMsg("Error: " + error.message);
+
+      setAuthMsg("");
+      await refreshMe();
+    };
+
+    $("btnLogoutTop").onclick = async () => {
+      await supabase.auth.signOut();
+      await closeAllChannels();
+      await refreshMe();
+      setDrvMsg("");
+      setAuthMsg("Sesión cerrada.");
+    };
+
+    document.addEventListener("visibilitychange", async () => {
+      if (document.visibilityState === "visible" && driverId) {
+        try {
+          await loadActiveOffers();
+          await loadAssignedRide();
+          await loadDriver();
+        } catch {}
+      }
+    });
+
+    await refreshMe();
+  </script>
+</body>
+</html>

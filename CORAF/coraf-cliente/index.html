@@ -1,0 +1,429 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>CORAF Cliente</title>
+  <style>
+    body{font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial;margin:0;background:#0b1220;color:#eaf0ff}
+    .wrap{max-width:780px;margin:0 auto;padding:16px}
+    .card{background:#121a2c;border:1px solid #22304f;border-radius:14px;padding:14px;margin:12px 0}
+    input,button{width:100%;padding:12px;border-radius:12px;border:1px solid #2a3a60;background:#0f172a;color:#eaf0ff;font-size:16px}
+    button{cursor:pointer;border:none;background:#00b894;color:#07121a;font-weight:800}
+    button.secondary{background:#1f2a44;color:#eaf0ff;border:1px solid #2a3a60}
+    button:disabled{opacity:.55;cursor:not-allowed}
+    .row{display:flex;gap:10px}
+    .row > *{flex:1}
+    .muted{opacity:.85;font-size:13px}
+    .big{font-size:22px;font-weight:900}
+    .pill{display:inline-block;padding:6px 10px;border-radius:999px;background:#1f2a44;border:1px solid #2a3a60;font-size:12px}
+    code{opacity:.9; word-break:break-all}
+    .statusBig{font-size:16px;font-weight:900;margin-top:10px}
+    .topbar{display:flex;align-items:center;justify-content:space-between;gap:10px}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+
+    <div class="card topbar">
+      <div>
+        <div class="big">CORAF • Cliente</div>
+        <div class="muted">MVP estable: realtime + fallback polling + limpieza de canales</div>
+      </div>
+      <button id="btnLogoutTop" class="secondary" style="width:auto;display:none;padding:10px 14px">Salir</button>
+    </div>
+
+    <!-- LOGIN (se oculta al entrar) -->
+    <div id="authCard" class="card">
+      <div class="big">Ingresar</div>
+      <p class="muted">Usá el usuario cliente que creaste en Authentication.</p>
+      <input id="email" placeholder="Email" />
+      <div style="height:10px"></div>
+      <input id="pass" type="password" placeholder="Contraseña" />
+      <div style="height:10px"></div>
+      <button id="btnLogin">Entrar</button>
+      <p id="authMsg" class="muted"></p>
+    </div>
+
+    <!-- PORTAL CLIENTE -->
+    <div id="portal" style="display:none">
+
+      <div id="requestCard" class="card">
+        <div class="big">Pedir viaje</div>
+        <p class="muted">Para el MVP usamos coordenadas manuales (después lo hacemos con mapa y GPS).</p>
+
+        <div class="row">
+          <div>
+            <div class="muted">Origen (lat)</div>
+            <input id="plat" value="-39.0140" />
+          </div>
+          <div>
+            <div class="muted">Origen (lng)</div>
+            <input id="plng" value="-67.5830" />
+          </div>
+        </div>
+
+        <div style="height:10px"></div>
+
+        <div class="row">
+          <div>
+            <div class="muted">Destino (lat)</div>
+            <input id="dlat" value="-39.0200" />
+          </div>
+          <div>
+            <div class="muted">Destino (lng)</div>
+            <input id="dlng" value="-67.5900" />
+          </div>
+        </div>
+
+        <div style="height:10px"></div>
+
+        <div class="row">
+          <div>
+            <div class="muted">Dirección origen</div>
+            <input id="paddr" value="Origen prueba" />
+          </div>
+          <div>
+            <div class="muted">Dirección destino</div>
+            <input id="daddr" value="Destino prueba" />
+          </div>
+        </div>
+
+        <div style="height:12px"></div>
+
+        <button id="btnRequest">PEDIR CORAF</button>
+        <div style="height:10px"></div>
+        <button id="btnRetry" class="secondary" style="display:none">Reintentar búsqueda</button>
+
+        <p id="reqMsg" class="muted"></p>
+
+        <div class="muted">Ride actual: <code id="rideId">—</code></div>
+        <div class="muted">Estado (raw): <span class="pill" id="rideStatus">—</span></div>
+        <div class="statusBig" id="rideStatusText">—</div>
+        <div class="muted">Realtime: <span class="pill" id="rtStatus">—</span></div>
+        <div class="muted">Polling: <span class="pill" id="pollStatus">off</span></div>
+      </div>
+
+      <div id="assignedCard" class="card" style="display:none">
+        <div class="big">Chofer asignado</div>
+        <div class="muted">Chofer: <span class="pill" id="driverAssigned">—</span></div>
+        <div id="assignedInfo" class="muted" style="margin-top:8px">—</div>
+      </div>
+
+    </div>
+
+  </div>
+
+  <script type="module">
+    import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+
+    // ======= CONFIG =======
+    const SUPABASE_URL = "https://zmmaqvtorprelnyqczdt.supabase.co";
+    const SUPABASE_ANON_KEY = "sb_publishable_EUryAQu57X2UTjBMR1SulA_g7j5NFhj";
+    const DISPATCH_URL = "https://zmmaqvtorprelnyqczdt.supabase.co/functions/v1/bright-responder";
+
+    const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+    const $ = (id) => document.getElementById(id);
+
+    let me = null;
+    let currentRideId = null;
+    let rideChannel = null;
+
+    // polling fallback
+    let ridePoll = null;
+
+    function show(id, yes){ $(id).style.display = yes ? "" : "none"; }
+    function setAuthMsg(t){ $("authMsg").textContent = t || ""; }
+    function setReqMsg(t){ $("reqMsg").textContent = t || ""; }
+    function setRtStatus(t){ $("rtStatus").textContent = t || "—"; }
+    function setPollStatus(t){ $("pollStatus").textContent = t || "off"; }
+
+    function rideStatusLabel(status) {
+      switch (status) {
+        case "requested": return "Pedido enviado";
+        case "searching": return "Buscando chofer...";
+        case "offered": return "Oferta enviada a un chofer";
+        case "accepted": return "Chofer aceptó ✅";
+        case "driver_enroute": return "Chofer en camino 🚗";
+        case "arrived": return "El chofer llegó 📍";
+        case "in_progress": return "En viaje 🛣️";
+        case "completed": return "Viaje finalizado ✅";
+        case "cancelled_by_user": return "Cancelado por el cliente ❌";
+        case "cancelled_by_driver": return "Cancelado por el chofer ❌";
+        case "timeout_no_driver": return "Sin chofer disponible ⏳";
+        default: return status ?? "—";
+      }
+    }
+
+    const FINAL_STATES = ["completed","cancelled_by_user","cancelled_by_driver","timeout_no_driver"];
+
+    function renderRideStatus(status) {
+      $("rideStatus").textContent = status ?? "—";
+      $("rideStatusText").textContent = rideStatusLabel(status);
+
+      if (FINAL_STATES.includes(status)) {
+        show("btnRetry", false);
+        stopRidePolling();
+      }
+    }
+
+    async function refreshMe() {
+      const { data: { user } } = await supabase.auth.getUser();
+      me = user ?? null;
+
+      // login visible sólo si no hay sesión
+      show("authCard", !me);
+      show("portal", !!me);
+      show("btnLogoutTop", !!me);
+
+      show("assignedCard", false);
+
+      if (!me) {
+        currentRideId = null;
+        $("rideId").textContent = "—";
+        renderRideStatus(null);
+        show("btnRetry", false);
+        setRtStatus("—");
+        stopRidePolling();
+      }
+    }
+
+    async function getSession() {
+      const { data: { session }, error } = await supabase.auth.getSession();
+      if (error || !session) throw new Error("Sin sesión (logueate de nuevo).");
+      return session;
+    }
+
+    async function callDispatcher(ride_id) {
+      const session = await getSession();
+
+      const res = await fetch(DISPATCH_URL, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "apikey": SUPABASE_ANON_KEY,
+          // si Verify JWT está ON, esto es obligatorio
+          "Authorization": `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({ ride_id }),
+      });
+
+      const out = await res.json().catch(() => ({}));
+
+      if (!res.ok) {
+        const msg = out?.error ? String(out.error) : (out?.message ? String(out.message) : `HTTP ${res.status}`);
+        throw new Error(msg);
+      }
+      return out;
+    }
+
+    async function loadRideById(rideId) {
+      const { data: r, error } = await supabase
+        .from("rides")
+        .select("id,status,driver_id,pickup_address,drop_address")
+        .eq("id", rideId)
+        .single();
+
+      if (error) throw error;
+
+      $("rideId").textContent = r.id;
+      renderRideStatus(r.status);
+
+      if (r.driver_id) {
+        show("assignedCard", true);
+        $("driverAssigned").textContent = r.driver_id;
+
+        const { data: drv } = await supabase
+          .from("drivers")
+          .select("id, plate, vehicle, status")
+          .eq("id", r.driver_id)
+          .maybeSingle();
+
+        $("assignedInfo").textContent =
+          drv
+            ? `Vehículo: ${drv.vehicle ?? "—"} • Patente: ${drv.plate ?? "—"} • Estado chofer: ${drv.status ?? "—"}`
+            : `Chofer asignado: ${r.driver_id}`;
+      }
+
+      return r;
+    }
+
+    function startRidePolling() {
+      stopRidePolling();
+      setPollStatus("on");
+
+      ridePoll = setInterval(async () => {
+        if (!currentRideId) return;
+        try {
+          const r = await loadRideById(currentRideId);
+          if (FINAL_STATES.includes(r.status)) stopRidePolling();
+        } catch {
+          // no spameamos errores
+        }
+      }, 2000);
+    }
+
+    function stopRidePolling() {
+      if (ridePoll) clearInterval(ridePoll);
+      ridePoll = null;
+      setPollStatus("off");
+    }
+
+    async function closeAllChannels() {
+      const chans = supabase.getChannels();
+      for (const ch of chans) {
+        try { await supabase.removeChannel(ch); } catch {}
+      }
+      rideChannel = null;
+    }
+
+    async function subscribeRide(ride_id) {
+      // Fix clave: cerrar TODO canal viejo (evita bug de 2da vez)
+      await closeAllChannels();
+
+      rideChannel = supabase
+        .channel("client-ride-" + ride_id)
+        .on("postgres_changes", {
+          event: "UPDATE",
+          schema: "public",
+          table: "rides",
+          filter: `id=eq.${ride_id}`
+        }, async (payload) => {
+          const r = payload.new;
+          $("rideId").textContent = r.id;
+          renderRideStatus(r.status);
+
+          if (r.driver_id) {
+            show("assignedCard", true);
+            $("driverAssigned").textContent = r.driver_id;
+          }
+        })
+        .subscribe((status) => {
+          console.log("Realtime subscribe status:", status);
+          setRtStatus(status);
+
+          // Si realtime se cae, igual seguimos con polling
+          if (status === "SUBSCRIBED") {
+            // ok, pero mantenemos polling como backup
+          }
+        });
+    }
+
+    async function createRide() {
+      const plat = parseFloat($("plat").value);
+      const plng = parseFloat($("plng").value);
+      const dlat = parseFloat($("dlat").value);
+      const dlng = parseFloat($("dlng").value);
+
+      const paddr = $("paddr").value.trim();
+      const daddr = $("daddr").value.trim();
+
+      if (!Number.isFinite(plat) || !Number.isFinite(plng) || !Number.isFinite(dlat) || !Number.isFinite(dlng)) {
+        throw new Error("Coordenadas inválidas.");
+      }
+
+      // Crear ride en estado searching
+      const { data: ride, error } = await supabase
+        .from("rides")
+        .insert({
+          user_id: me.id,
+          pickup_lat: plat,
+          pickup_lng: plng,
+          drop_lat: dlat,
+          drop_lng: dlng,
+          pickup_address: paddr,
+          drop_address: daddr,
+          status: "searching",
+          search_radius_km: 4.0,
+          attempt: 0
+        })
+        .select("*")
+        .single();
+
+      if (error) {
+        console.log("INSERT ERROR", error);
+        throw new Error(error.message);
+      }
+
+      currentRideId = ride.id;
+      $("rideId").textContent = currentRideId;
+      renderRideStatus(ride.status);
+
+      show("btnRetry", true);
+      show("assignedCard", false);
+      $("driverAssigned").textContent = "—";
+      $("assignedInfo").textContent = "—";
+      setRtStatus("…");
+
+      // 1) Realtime (con cleanup)
+      await subscribeRide(currentRideId);
+
+      // 2) Polling fallback (siempre ON mientras está en estados activos)
+      startRidePolling();
+
+      // 3) Llamar dispatcher
+      const out = await callDispatcher(currentRideId);
+
+      setReqMsg(out.offered_to
+        ? `Oferta enviada al chofer: ${out.offered_to} (vence ${out.expires_at})`
+        : `Buscando chofer... (attempt ${out.attempt ?? "?"}, radio ${out.radius_km ?? "?"}km)`
+      );
+    }
+
+    $("btnLogin").onclick = async () => {
+      setAuthMsg("Ingresando...");
+      const email = $("email").value.trim();
+      const password = $("pass").value;
+
+      const { error } = await supabase.auth.signInWithPassword({ email, password });
+      if (error) return setAuthMsg("Error: " + error.message);
+
+      setAuthMsg("");
+      await refreshMe();
+    };
+
+    $("btnLogoutTop").onclick = async () => {
+      await supabase.auth.signOut();
+      await closeAllChannels();
+      stopRidePolling();
+      await refreshMe();
+      setReqMsg("");
+      setAuthMsg("Sesión cerrada.");
+    };
+
+    $("btnRequest").onclick = async () => {
+      try {
+        setReqMsg("Creando viaje...");
+        await createRide();
+      } catch (e) {
+        setReqMsg("Error: " + (e?.message ?? e));
+      }
+    };
+
+    $("btnRetry").onclick = async () => {
+      try {
+        if (!currentRideId) return;
+        setReqMsg("Reintentando búsqueda...");
+        const out = await callDispatcher(currentRideId);
+        setReqMsg(out.offered_to
+          ? `Oferta enviada al chofer: ${out.offered_to} (vence ${out.expires_at})`
+          : `Buscando chofer... (attempt ${out.attempt ?? "?"}, radio ${out.radius_km ?? "?"}km)`
+        );
+        // aseguramos polling activo
+        startRidePolling();
+      } catch (e) {
+        setReqMsg("Error: " + (e?.message ?? e));
+      }
+    };
+
+    // Si el navegador vuelve a foco, forzamos refresh (evita “2da vez no actualiza”)
+    document.addEventListener("visibilitychange", async () => {
+      if (document.visibilityState === "visible" && currentRideId) {
+        try { await loadRideById(currentRideId); } catch {}
+      }
+    });
+
+    await refreshMe();
+  </script>
+</body>
+</html>
